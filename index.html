@@ -55,6 +55,7 @@ input[type=color]{width:38px;height:28px;padding:0;border:1px solid var(--line);
 #res a.big{display:block;box-sizing:border-box;margin:0 auto 10px;text-decoration:none}
 #res .x{background:none;border:0;color:#9a9aa2;font-size:15px;padding:8px;cursor:pointer}
 #menu img{width:130px}#tbar{display:none}.card{width:min(86vw,340px);text-align:left;font-size:14px;color:#cfcfd6}
+#res .sheet{max-height:90vh;overflow:auto}
 </style>
 </head>
 <body>
@@ -67,7 +68,7 @@ input[type=color]{width:38px;height:28px;padding:0;border:1px solid var(--line);
   <img id="mlogo" alt="">
   <div id="streak" class="card" style="text-align:center"></div>
   <button class="big p" id="m1">Treinos guiados</button>
-  <button class="big s" id="m2">Descobrir minha extensão vocal</button>
+  <button class="big s" id="m2">Descobrir meu alcance vocal</button>
   <button class="big s" id="m3">Monitor livre</button>
   <button class="big s" id="m4" style="border-color:#555;color:#bbb;font-size:15px">Conheça o curso O Jeito Certo De Cantar</button>
 </div>
@@ -85,7 +86,7 @@ input[type=color]{width:38px;height:28px;padding:0;border:1px solid var(--line);
   <div id="bar"><b></b><i id="needle"></i></div>
   <button id="hold">HOLD</button>
 </header>
-<div id="tbar" style="gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line)"><select id="ex"></select><select id="root"></select><button id="tstart" class="on">▶ Começar</button><span id="tmsg" style="color:var(--mut);font-size:13px"></span></div>
+<div id="tbar" style="gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line)"><select id="ex"></select><select id="root"></select><button id="tstart" class="on">▶ Começar</button><button id="qhelp" style="display:none">? Alcance x tessitura</button><button id="rlog" style="display:none">Registros</button><span id="tmsg" style="color:var(--mut);font-size:13px"></span></div>
 <main><canvas id="cv"></canvas></main>
 <div id="cfg">
   <label>Tom
@@ -184,7 +185,7 @@ function loop(){
     if(train){const rt=now-train.t0,tn=train.notes.find(n=>rt>=n.s+300&&rt<n.e);
       if(tn){train.fr++;if(m!==null&&Math.abs(m-tn.m)<=0.5)train.hits++}
       if(rt>train.total)tEnd(false)}
-    if(rOn&&m!==null){rLo=Math.min(rLo,m);rHi=Math.max(rHi,m);msg('Grave: '+nm(Math.round(rLo))+' · Agudo: '+nm(Math.round(rHi)))}
+    if(rOn){const dt=Math.min(now-(rLast||now),60);rLast=now;if(m!==null){const k=Math.round(m);rT[k]=(rT[k]||0)+dt;const a=rr(150);if(a)msg('Grave: '+nm(a[0])+' · Agudo: '+nm(a[1]))}}
   }
   draw(now);
 }
@@ -211,13 +212,13 @@ function draw(now){
     g.strokeStyle=css('--line');g.lineWidth=pc===0?1.5:.5;g.beginPath();g.moveTo(0,y);g.lineTo(w,y);g.stroke();
     if(pc===0||inS||key<0){g.fillStyle=pc===0?css('--fg'):css('--mut');g.fillText(nm(n),4,y-7)}
   }
-  if(train){const X=t=>w*nx+(train.t0+t-now)/Tv*w,rt=now-train.t0,ph=rt<train.L?'listen':rt<train.S?'count':'sing';
+  if(train){const X=t=>w*nx+(train.t0+t-now)/Tv*w,rt=now-train.t0,ph=rt<train.L?'listen':rt<train.S?'count':rt<train.G?'go':'sing';
     for(const n of (ph==='listen'?train.ref:ph==='sing'?train.notes:[])){const x1=X(n.s),x2=X(n.e);if(x2<0||x1>w)continue;g.globalAlpha=.4;g.fillStyle=colors[n.m%12];g.fillRect(x1,Y(n.m+.45),x2-x1-3,Y(n.m-.45)-Y(n.m+.45));g.globalAlpha=1}
     g.strokeStyle=css('--fg');g.lineWidth=1;g.beginPath();g.moveTo(w*nx,0);g.lineTo(w*nx,h);g.stroke();
     g.save();g.textAlign='center';g.fillStyle=css('--fg');g.globalAlpha=.85;
     if(ph==='listen'){g.font='600 18px system-ui';g.fillText('🔊 Ouça e observe a referência',w/2,24)}
     else if(ph==='count'){g.font='700 90px system-ui';g.fillText(Math.ceil((train.S-rt)/1000),w/2,h/2)}
-    else if(rt<train.S+1200){g.font='700 38px system-ui';g.fillText('Agora é a sua vez!',w/2,h/2)}
+    else if(ph==='go'){g.font='700 38px system-ui';g.fillText('Agora é a sua vez!',w/2,h/2)}
     g.restore()}
   g.lineWidth=3;g.lineCap='round';
   let prev=null;
@@ -305,25 +306,25 @@ $('mic').addEventListener('click',()=>{frozen=null});
 const EX=[{n:'Escala de 5 notas',o:[0,2,4,5,7,5,4,2,0],l:600},{n:'Arpejo',o:[0,4,7,12,7,4,0],l:650},{n:'Notas longas',o:[0,4,7,4,0],l:2500},{n:'Salto de oitava',o:[0,12,0,12,0],l:1400},{n:'Quintas',o:[0,7,0,7,0,7,0],l:900}];
 $('ex').innerHTML=EX.map((e,i)=>`<option value="${i}">${e.n}</option>`).join('');
 for(let m=36;m<=72;m++)$('root').innerHTML+=`<option value="${m}"${m===55?' selected':''}>Início: ${nm(m)}</option>`;
-let mode='free',train=null,rOn=false,rLo=999,rHi=0;
+let mode='free',train=null,rOn=false,rT={},rLast=0;
 const ymd=t=>t.getFullYear()+'-'+(t.getMonth()+1)+'-'+t.getDate();
 const stats=()=>{try{return JSON.parse(localStorage.getItem('vpm_stats')||'{}')}catch(e){return{}}};
 const putStats=s=>{try{localStorage.setItem('vpm_stats',JSON.stringify(s))}catch(e){}};
 function streak(d){const s=new Set(d||[]);let n=0,t=new Date();if(!s.has(ymd(t)))t.setDate(t.getDate()-1);while(s.has(ymd(t))){n++;t.setDate(t.getDate()-1)}return n}
-function showMenu(){const s=stats(),n=streak(s.days);$('streak').innerHTML=n?`🔥 <b>${n}</b> dia${n>1?'s':''} seguido${n>1?'s':''} de treino`:'Treine hoje para começar sua sequência de dias.';if(s.range)$('streak').innerHTML+=`<br>Sua extensão: ${s.range}`;$('menu').classList.remove('hide')}
-function openApp(m){mode=m;$('menu').classList.add('hide');$('app').classList.add('show');$('tbar').style.display=m==='free'?'none':'flex';$('ex').style.display=$('root').style.display=m==='train'?'':'none';$('tstart').textContent=m==='train'?'▶ Começar':'▶ Medir';$('tmsg').textContent=m==='train'?'Primeiro ouça e veja a referência, depois cante sem som.':'Cante do mais grave ao mais agudo que conseguir.'}
+function showMenu(){const s=stats(),n=streak(s.days);$('streak').innerHTML=n?`🔥 <b>${n}</b> dia${n>1?'s':''} seguido${n>1?'s':''} de treino`:'Treine hoje para começar sua sequência de dias.';if(s.range)$('streak').innerHTML+=`<br>Seu último alcance: ${s.range}`;$('menu').classList.remove('hide')}
+function openApp(m){mode=m;$('menu').classList.add('hide');$('app').classList.add('show');$('tbar').style.display=m==='free'?'none':'flex';$('ex').style.display=$('root').style.display=m==='train'?'':'none';$('tstart').textContent=m==='train'?'▶ Começar':'▶ Medir';$('tmsg').textContent=m==='train'?'Primeiro ouça e veja a referência, depois cante sem som.':'Cante do mais grave ao mais agudo, sem forçar.';$('qhelp').style.display=$('rlog').style.display=m==='range'?'':'none';if(m==='range'){const s=stats();if(!s.seenR){s.seenR=1;putStats(s);helpR()}}}
 function course(){return `<a class="big s" style="display:block;box-sizing:border-box;margin:0 auto 10px;text-decoration:none;font-size:15px" href="https://cosmoxperience.kpages.online/jeitocertodecantar" target="_blank" rel="noopener">Quer evoluir mais rápido? Conheça O Jeito Certo De Cantar</a>`}
 function showRes(html){$('resb').innerHTML=html+'<button class="x" id="rclose">Fechar</button>';$('res').classList.add('open');$('rclose').onclick=()=>$('res').classList.remove('open')}
 async function tStart(){
   if(!running)await startMic();if(!running)return;
-  const ex=EX[+$('ex').value],root=+$('root').value,dur=ex.l*ex.o.length,L=1200+dur+600,S=L+3000;
+  const ex=EX[+$('ex').value],root=+$('root').value,dur=ex.l*ex.o.length,L=1200+dur+600,S=L+3000,G=S+1500;
   const mk=t0=>ex.o.map((o,i)=>({s:t0+i*ex.l,e:t0+(i+1)*ex.l,m:root+o}));
-  const ref=mk(1200),notes=mk(S+1000);
+  const ref=mk(1200),notes=mk(G+2000);
   const T0=ctx.currentTime+0.05,osc=ctx.createOscillator(),gn=ctx.createGain();osc.type='triangle';osc.connect(gn);gn.connect(ctx.destination);gn.gain.value=0;
   ref.forEach(n=>{const a=T0+n.s/1000,b=T0+n.e/1000;osc.frequency.setValueAtTime(440*Math.pow(2,(n.m-69)/12),a);gn.gain.setValueAtTime(0,a);gn.gain.linearRampToValueAtTime(.16,a+.04);gn.gain.setValueAtTime(.16,b-.05);gn.gain.linearRampToValueAtTime(0,b)});
   osc.start(T0);osc.stop(T0+(L+200)/1000);
   stabilize(null);nullSince=0;acc=null;hist=[];
-  train={ex:+$('ex').value,root,ref,notes,t0:performance.now()+50,L,S,total:S+1000+dur+400,osc,hits:0,fr:0};
+  train={ex:+$('ex').value,root,ref,notes,t0:performance.now()+50,L,S,G,total:G+2000+dur+400,osc,hits:0,fr:0};
   $('tstart').textContent='■ Parar';msg('1) Ouça e veja a referência. 2) Contagem. 3) Cante sem som.');
 }
 function tEnd(abort){
@@ -335,14 +336,27 @@ function tEnd(abort){
   showRes(`<h2>${sc}% de afinação</h2><p>${k}: ${sc>=85?'excelente!':sc>=65?'muito bom, continue!':'repita com calma, a prática leva à precisão.'}<br>Últimos: ${s.h[k].join('%, ')}% · melhor: ${best}%<br>🔥 ${n} dia${n>1?'s':''} seguido${n>1?'s':''}</p><button class="big p" id="up" style="display:block;margin:0 auto 10px">Subir meio tom ▶</button>`+course());
   $('up').onclick=()=>{$('res').classList.remove('open');$('root').value=Math.min(72,+$('root').value+1);tStart()};
 }
-function rEnd(){
-  rOn=false;$('tstart').textContent='▶ Medir';if(rHi<=rLo){msg('Não deu para medir. Tente de novo.');return}
-  const lo=Math.round(rLo),hi=Math.round(rHi),c=(lo+hi)/2,T=[['Baixo',52],['Barítono',55],['Tenor',60],['Contralto',65],['Mezzo-soprano',69],['Soprano',72]];
-  const v=T.reduce((a,b)=>Math.abs(b[1]-c)<Math.abs(a[1]-c)?b:a),r=`${nm(lo)} a ${nm(hi)}`,s=stats();s.range=r;
-  s.days=s.days||[];const d=ymd(new Date());if(!s.days.includes(d))s.days.push(d);putStats(s);
-  showRes(`<h2>${r}</h2><p>Aproximadamente ${Math.round((hi-lo)/12*10)/10} oitavas. Perfil mais próximo: <b>${v[0]}</b>.<br><small>É só uma estimativa: o tipo vocal depende de timbre e técnica, não só da extensão.</small></p>`+course());
+function rr(th){const k=Object.keys(rT).filter(x=>rT[x]>=th).map(Number);return k.length?[Math.min(...k),Math.max(...k)]:null}
+function octs(n){const oc=Math.floor(n/12),re=n%12,a=oc?oc+(oc>1?' oitavas':' oitava'):'',b=re?re+(re>1?' semitons':' semitom'):'';return a&&b?a+' e '+b:a||b||'0'}
+function helpR(){
+  showRes('<h2>Alcance ou tessitura?</h2><p style="text-align:left"><b>Alcance vocal</b> é o caminho completo da sua voz: todas as notas que você consegue emitir, da mais grave à mais aguda, mesmo que algumas soem frágeis, tensas ou sem controle.<br><br><b>Tessitura vocal</b> é a sua zona de ouro: as notas em que a voz soa firme, afinada e confortável, onde você consegue cantar uma música inteira com qualidade.<br><br>Pense numa estrada: o alcance é a estrada toda; a tessitura é o trecho em que você dirige com segurança e prazer.</p><p><small>Neste teste, deslize a voz do grave ao agudo, sem forçar. Vamos medir o seu alcance e mostrar também a região em que você permaneceu com mais firmeza.</small></p><button class="big p" id="ok" style="display:block;margin:0 auto 10px">Entendi</button>');
+  $('ok').onclick=()=>$('res').classList.remove('open');
 }
-$('tstart').onclick=()=>{if(mode==='train'){train?tEnd(true):tStart()}else{if(rOn)rEnd();else startMic().then(()=>{if(running){rOn=true;rLo=999;rHi=0;$('tstart').textContent='■ Encerrar';msg('Medindo…')}})}};
+function showLog(){
+  const r=(stats().rec||[]).slice().reverse();
+  showRes('<h2>Meus registros</h2>'+(r.length?'<div style="text-align:left;font-size:14px;color:#cfcfd6">'+r.map(x=>`<p style="margin:0 0 12px"><b>${x.d}</b><br>Alcance: ${nm(x.lo)} a ${nm(x.hi)} · ${octs(x.hi-x.lo)} · ${x.hi-x.lo+1} notas${x.sl!=null?`<br>Região firme: ${nm(x.sl)} a ${nm(x.sh)}`:''}</p>`).join('')+'</div>':'<p>Nenhuma medição ainda.</p>'));
+}
+function rEnd(){
+  rOn=false;$('tstart').textContent='▶ Medir';
+  const a=rr(150);if(!a){msg('Não deu para medir. Cante do grave ao agudo, com a voz contínua.');return}
+  const b=rr(700),n=a[1]-a[0],s=stats();
+  s.rec=(s.rec||[]).concat({d:new Date().toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}),lo:a[0],hi:a[1],sl:b?b[0]:null,sh:b?b[1]:null}).slice(-30);
+  s.range=nm(a[0])+' a '+nm(a[1]);s.days=s.days||[];const d=ymd(new Date());if(!s.days.includes(d))s.days.push(d);putStats(s);
+  showRes(`<h2>${nm(a[0])} a ${nm(a[1])}</h2><p>Seu alcance: <b>${octs(n)}</b> · ${n+1} notas no total.<br>Região em que você permaneceu com firmeza: <b>${b?nm(b[0])+' a '+nm(b[1]):'ainda sem notas sustentadas'}</b><br><small>Sustente algumas notas por mais tempo para estimar sua tessitura. A tessitura confortável é sempre menor que o alcance.</small></p><button class="big p" id="seelog" style="display:block;margin:0 auto 10px">Ver meus registros</button>`+course());
+  $('seelog').onclick=showLog;
+}
+$('qhelp').onclick=helpR;$('rlog').onclick=showLog;
+$('tstart').onclick=()=>{if(mode==='train'){train?tEnd(true):tStart()}else{if(rOn)rEnd();else startMic().then(()=>{if(running){rOn=true;rT={};rLast=0;$('tstart').textContent='■ Encerrar';msg('Medindo…')}})}};
 $('mlogo').src=$('slogo').src;
 $('go').onclick=()=>{$('splash').classList.add('hide');showMenu()};
 $('m1').onclick=()=>openApp('train');$('m2').onclick=()=>openApp('range');$('m3').onclick=()=>openApp('free');$('m4').onclick=()=>$('panel').classList.add('open');
