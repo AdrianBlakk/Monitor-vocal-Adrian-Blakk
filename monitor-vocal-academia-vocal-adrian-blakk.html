@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monitor de Altura Vocal</title>
+<style>
+:root{--bg:#f6f5f2;--fg:#1d1d1f;--mut:#6b6b70;--card:#fff;--line:#d9d7d0;--acc:#6d4aff;--row:rgba(109,74,255,.09);
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121214;--fg:#f1f0ee;--mut:#9a9aa2;--card:#1d1d21;--line:#34343a;--acc:#9a82ff;--row:rgba(154,130,255,.14)}}
+:root[data-theme="dark"]{--bg:#121214;--fg:#f1f0ee;--mut:#9a9aa2;--card:#1d1d21;--line:#34343a;--acc:#9a82ff;--row:rgba(154,130,255,.14)}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--line)}
+#note{font-size:34px;font-weight:700;min-width:84px}
+#cents{font-size:13px;color:var(--mut);min-width:64px}
+#bar{flex:1;height:8px;background:var(--line);border-radius:4px;position:relative}
+#bar i{position:absolute;left:50%;top:-3px;width:4px;height:14px;border-radius:2px;background:var(--acc);transform:translateX(-50%)}
+#bar b{position:absolute;left:50%;top:0;width:1px;height:8px;background:var(--fg);opacity:.5}
+button,select{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+button.rec.on{background:#d93a3a;border-color:#d93a3a}
+main{flex:1;min-height:0;position:relative}
+canvas{width:100%;height:100%;display:block}
+footer{display:flex;flex-wrap:wrap;gap:8px;padding:8px 12px;border-top:1px solid var(--line);align-items:center}
+#cfg{display:none;padding:10px 12px;border-top:1px solid var(--line);background:var(--card);max-height:38vh;overflow:auto}
+#cfg.open{display:block}
+#cfg label{display:inline-flex;align-items:center;gap:6px;margin:4px 12px 4px 0}
+.cols{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.cols label{margin:0;font-size:12px;flex-direction:column;gap:2px}
+input[type=color]{width:38px;height:28px;padding:0;border:1px solid var(--line);border-radius:6px;background:none}
+#msg{color:var(--mut);font-size:13px;flex:1;min-width:140px}
+</style>
+</head>
+<body>
+<header>
+  <div id="note">--</div><div id="cents">&nbsp;</div>
+  <div id="bar"><b></b><i id="needle"></i></div>
+  <button id="hold">HOLD</button>
+</header>
+<main><canvas id="cv"></canvas></main>
+<div id="cfg">
+  <label>Tom
+    <select id="key"><option value="-1">Nenhum</option><option>C</option><option>C#</option><option>D</option><option>D#</option><option>E</option><option>F</option><option>F#</option><option>G</option><option>G#</option><option>A</option><option>A#</option><option>B</option></select>
+  </label>
+  <label>Escala <select id="stype"><option value="M">Maior</option><option value="m">Menor</option></select></label>
+  <label><input type="checkbox" id="flats"> Usar bemóis</label>
+  <label>Janela de tempo <input type="range" id="zoom" min="3" max="30" value="8"></label>
+  <label>Sensibilidade <input type="range" id="sens" min="1" max="30" value="8"></label>
+  <label>Tema <select id="theme"><option value="">Auto</option><option value="light">Claro</option><option value="dark">Escuro</option></select></label>
+  <div>Cor de cada nota:</div><div class="cols" id="cols"></div>
+  <p style="margin:10px 0 4px">Gravações da sessão:</p>
+  <select id="recs"></select> <button id="dl">Baixar áudio</button>
+  <p style="margin:10px 0 4px">Traçados salvos:</p>
+  <select id="saved"></select> <button id="load">Carregar</button> <button id="del">Apagar</button>
+</div>
+<footer>
+  <button id="mic">Iniciar microfone</button>
+  <button id="rec" class="rec">● Gravar</button>
+  <button id="play">▶ Ouvir</button>
+  <button id="save">Salvar traçado</button>
+  <button id="cfgb">Ajustes</button>
+  <span id="msg">Toque em Iniciar microfone e cante.</span>
+</footer>
+<script>
+const $=id=>document.getElementById(id);
+const SH=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'],FL=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+const MIN=24,MAX=108,SPAN=36,MAXREC=180000;
+let colors=['#e6194b','#f58231','#f0b400','#9acd32','#3cb44b','#17b3a3','#2fa7e0','#4363d8','#7b4de0','#b24fd1','#e64f9a','#c46a6a'];
+try{const c=JSON.parse(localStorage.getItem('vpm_colors')||'null');if(c&&c.length===12)colors=c}catch(e){}
+let ctx,an,stream,buf,running=false,hold=false,hist=[],center=60,frozen=null,mr,chunks=[],recording=false,recStart=0,recs=[],audio,audioSrc,playing=false,lastM=null;
+const cv=$('cv'),g=cv.getContext('2d');
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const names=()=>$('flats').checked?FL:SH;
+const nm=n=>names()[((n%12)+12)%12]+(Math.floor(n/12)-1);
+function msg(t){$('msg').textContent=t}
+
+// cores
+function buildCols(){$('cols').innerHTML='';colors.forEach((c,i)=>{const l=document.createElement('label');l.textContent=SH[i];const x=document.createElement('input');x.type='color';x.value=c;x.oninput=()=>{colors[i]=x.value;try{localStorage.setItem('vpm_colors',JSON.stringify(colors))}catch(e){}};l.appendChild(x);$('cols').appendChild(l)})}
+buildCols();
+
+// detecção de altura (YIN simplificado)
+function detect(b,fs){
+  const W=b.length>>1,tmin=Math.floor(fs/1100),tmax=Math.min(W-1,Math.floor(fs/60));
+  let rms=0;for(let i=0;i<b.length;i++)rms+=b[i]*b[i];rms=Math.sqrt(rms/b.length);
+  if(rms<$('sens').value/1000)return null;
+  const d=new Float32Array(tmax+1),cm=new Float32Array(tmax+1);
+  let run=0;cm[0]=1;
+  for(let t=1;t<=tmax;t++){let s=0;for(let i=0;i<W;i++){const x=b[i]-b[i+t];s+=x*x}d[t]=s;run+=s;cm[t]=s*t/(run||1)}
+  let t=tmin;
+  for(;t<tmax;t++){if(cm[t]<0.15){while(t+1<tmax&&cm[t+1]<cm[t])t++;break}}
+  if(t>=tmax){let m=1e9,bi=-1;for(let i=tmin;i<tmax;i++)if(cm[i]<m){m=cm[i];bi=i}if(m>0.35)return null;t=bi}
+  const a=cm[t-1],b0=cm[t],c=cm[t+1],den=a-2*b0+c,sh=den?0.5*(a-c)/den:0;
+  return fs/(t+sh);
+}
+
+// laço principal
+function loop(){
+  requestAnimationFrame(loop);
+  const now=performance.now();
+  if(running&&!hold&&!frozen){
+    an.getFloatTimeDomainData(buf);
+    const f=detect(buf,ctx.sampleRate);
+    let m=f?69+12*Math.log2(f/440):null;
+    if(m!==null&&(m<MIN||m>=MAX+1))m=null;
+    if(m!==null&&lastM!==null&&Math.abs(m-lastM)<0.6)m=lastM*0.5+m*0.5;
+    lastM=m;
+    hist.push({t:now,m});
+    const lim=now-60000;while(hist.length&&hist[0].t<lim)hist.shift();
+    updateTuner(m);
+  }
+  draw(now);
+}
+function updateTuner(m){
+  if(m===null){$('note').textContent='--';$('cents').innerHTML='&nbsp;';$('needle').style.left='50%';return}
+  const n=Math.round(m),c=Math.round((m-n)*100);
+  $('note').textContent=nm(n);$('cents').textContent=(c>0?'+':'')+c+' cents';
+  $('needle').style.left=(50+c)+'%';
+}
+function draw(now){
+  const dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr)}
+  g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+  const last=[...hist].reverse().find(p=>p.m!==null);
+  if(last)center+=(last.m-center)*0.08;
+  const lo=Math.max(MIN,Math.min(MAX-SPAN,center-SPAN/2)),T=($('zoom').value)*1000,end=frozen?frozen.end:now;
+  const Tv=frozen?frozen.T:T,Y=m=>h*(1-(m-lo)/SPAN),key=+$('key').value,iv=$('stype').value==='M'?[0,2,4,5,7,9,11]:[0,2,3,5,7,8,10];
+  g.font='11px system-ui';g.textBaseline='middle';
+  for(let n=Math.floor(lo);n<=Math.ceil(lo+SPAN);n++){
+    const pc=n%12,y=Y(n),inS=key>=0&&iv.includes(((pc-key)+12)%12);
+    if(inS){g.fillStyle=css('--row');g.fillRect(0,Y(n+.5),w,Y(n-.5)-Y(n+.5))}
+    g.strokeStyle=css('--line');g.lineWidth=pc===0?1.5:.5;g.beginPath();g.moveTo(0,y);g.lineTo(w,y);g.stroke();
+    if(pc===0||inS||key<0){g.fillStyle=pc===0?css('--fg'):css('--mut');g.fillText(nm(n),4,y-7)}
+  }
+  g.lineWidth=3;g.lineCap='round';
+  let prev=null;
+  for(const p of hist){
+    const x=w-(end-p.t)/Tv*w;
+    if(p.m===null||x<-5||x>w+5){prev=null;continue}
+    if(prev){g.strokeStyle=colors[Math.round(p.m)%12];g.beginPath();g.moveTo(prev.x,prev.y);g.lineTo(x,Y(p.m));g.stroke()}
+    prev={x,y:Y(p.m)};
+  }
+}
+
+// microfone
+async function startMic(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  }catch(e){msg('Microfone bloqueado. Libere a permissão no navegador.');return}
+  ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+  await ctx.resume();
+  an=an||ctx.createAnalyser();an.fftSize=4096;buf=new Float32Array(an.fftSize);
+  try{an.disconnect()}catch(e){}
+  ctx.createMediaStreamSource(stream).connect(an);
+  running=true;frozen=null;hist=[];$('mic').textContent='Parar microfone';$('mic').classList.add('on');msg('Ouvindo… cante uma nota.');
+}
+function stopMic(){
+  if(recording)toggleRec();
+  stream&&stream.getTracks().forEach(t=>t.stop());running=false;$('mic').textContent='Iniciar microfone';$('mic').classList.remove('on');msg('Microfone parado.');
+}
+$('mic').onclick=()=>running?stopMic():startMic();
+$('hold').onclick=()=>{hold=!hold;$('hold').classList.toggle('on',hold)};
+
+// gravação (até 3 min)
+function toggleRec(){
+  if(!running){msg('Inicie o microfone primeiro.');return}
+  if(!recording){
+    chunks=[];mr=new MediaRecorder(stream);
+    mr.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+    mr.onstop=()=>{const b=new Blob(chunks,{type:mr.mimeType});const d=new Date();
+      recs.push({name:'Gravação '+(recs.length+1)+' ('+d.toLocaleTimeString('pt-BR')+')',url:URL.createObjectURL(b),type:mr.mimeType});
+      refreshRecs();$('recs').value=recs.length-1;msg('Gravação salva. Toque em Ouvir.')};
+    mr.start();recording=true;recStart=performance.now();$('rec').classList.add('on');$('rec').textContent='■ Parar';
+    setTimeout(()=>recording&&performance.now()-recStart>=MAXREC-200&&toggleRec(),MAXREC);
+  }else{mr.stop();recording=false;$('rec').classList.remove('on');$('rec').textContent='● Gravar'}
+}
+$('rec').onclick=toggleRec;
+function refreshRecs(){$('recs').innerHTML=recs.map((r,i)=>`<option value="${i}">${r.name}</option>`).join('')}
+$('play').onclick=async()=>{
+  if(playing){audio.pause();return}
+  const r=recs[+$('recs').value];if(!r){msg('Nenhuma gravação ainda.');return}
+  if(running)stopMic();
+  ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+  an=an||ctx.createAnalyser();an.fftSize=4096;buf=new Float32Array(an.fftSize);
+  if(!audio){audio=new Audio();audioSrc=ctx.createMediaElementSource(audio);audioSrc.connect(an);an.connect(ctx.destination)}
+  else{try{an.connect(ctx.destination)}catch(e){}}
+  audio.src=r.url;hist=[];frozen=null;running=true;playing=true;$('play').textContent='■ Pausar';
+  audio.onended=audio.onpause=()=>{playing=false;running=false;$('play').textContent='▶ Ouvir'};
+  audio.play();
+};
+$('dl').onclick=()=>{const r=recs[+$('recs').value];if(!r)return;const a=document.createElement('a');a.href=r.url;a.download=r.name.replace(/[^\w-]+/g,'_')+(r.type.includes('ogg')?'.ogg':'.webm');a.click()};
+
+// salvar / carregar traçados
+const getS=()=>{try{return JSON.parse(localStorage.getItem('vpm_saved')||'[]')}catch(e){return[]}};
+function refreshSaved(){$('saved').innerHTML=getS().map((s,i)=>`<option value="${i}">${s.name}</option>`).join('')}
+$('save').onclick=()=>{
+  const pts=hist.filter(p=>true);if(pts.length<5){msg('Nada para salvar ainda.');return}
+  const t0=pts[0].t,s=getS();
+  s.push({name:new Date().toLocaleString('pt-BR'),pts:pts.map(p=>[Math.round(p.t-t0),p.m===null?null:+p.m.toFixed(2)])});
+  try{localStorage.setItem('vpm_saved',JSON.stringify(s));msg('Traçado salvo.')}catch(e){msg('Sem espaço para salvar.')}
+  refreshSaved();
+};
+$('load').onclick=()=>{
+  const s=getS()[+$('saved').value];if(!s)return;
+  const base=performance.now();hist=s.pts.map(p=>({t:base+p[0],m:p[1]}));
+  const dur=s.pts[s.pts.length-1][0];frozen={end:base+dur,T:Math.max(3000,dur)};
+  msg('Traçado carregado. Inicie o microfone para voltar ao vivo.');
+};
+$('del').onclick=()=>{const s=getS();s.splice(+$('saved').value,1);localStorage.setItem('vpm_saved',JSON.stringify(s));refreshSaved()};
+refreshSaved();
+
+// ajustes
+$('cfgb').onclick=()=>$('cfg').classList.toggle('open');
+$('theme').onchange=e=>{e.target.value?document.documentElement.dataset.theme=e.target.value:delete document.documentElement.dataset.theme};
+$('mic').addEventListener('click',()=>{frozen=null});
+loop();
+</script>
+</body>
+</html>
